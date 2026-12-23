@@ -30,7 +30,7 @@ print(f"Deputados: {len(deputados)}")
 ANO = 2026
 MES = 11
 
-ids = [d["id"] for d in deputados[:5]]
+ids = [d["id"] for d in deputados[:30]]
 ids.append(999999999)   # id FALSO, de propósito, para simular uma falha
 
 falhas = []
@@ -59,3 +59,11 @@ for id_deputado in ids:
 
 print(f"\nResumo: {len(ids) - len(falhas)} deputados ok, {len(falhas)} falhas, {total_despesas} despesas")
 print(f"Falhas: {falhas}")
+
+proporcao_falhas = len(falhas) / len(ids)
+
+if proporcao_falhas > 0.1:
+    raise RuntimeError(
+        f"{len(falhas)} de {len(ids)} deputados falharam "
+        f"({proporcao_falhas:.0%}). Limite é 10%."
+    )

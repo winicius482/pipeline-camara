@@ -33,6 +33,22 @@ services:
       interval: 10s
       retries: 5
     restart: always
+      # Banco de dados da pipeline (data warehouse)
+  postgres-dw:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${DW_USER}
+      POSTGRES_PASSWORD: ${DW_PASSWORD}
+      POSTGRES_DB: camara
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-dw-volume:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${DW_USER}", "-d", "camara"]
+      interval: 10s
+      retries: 5
+    restart: always
 
   # Roda uma vez: prepara o banco e cria o usuário admin
   airflow-init:
@@ -81,3 +97,4 @@ services:
 
 volumes:
   postgres-db-volume:
+  postgres-dw-volume:
