@@ -10,6 +10,7 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
     AIRFLOW__API_AUTH__JWT_SECRET: ${JWT_SECRET}
     AIRFLOW__CORE__DEFAULT_TIMEZONE: America/Sao_Paulo
+    AIRFLOW_CONN_CAMARA_DW: postgresql://${DW_USER}:${DW_PASSWORD}@postgres-dw:5432/camara
   volumes:
     - ./dags:/opt/airflow/dags
     - ./logs:/opt/airflow/logs

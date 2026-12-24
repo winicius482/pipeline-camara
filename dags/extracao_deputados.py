@@ -4,12 +4,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import requests
+from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.sdk import dag, task
 
 URL_BASE = "https://dadosabertos.camara.leg.br/api/v2"
 PASTA_RAW = Path("/opt/airflow/data/raw")
 
-LIMITE_DEPUTADOS = None      # para testes. Troque por None para extrair todos.
+LIMITE_DEPUTADOS = None    # para testes, use um número (ex.: 20). None = todos.
 LIMITE_FALHAS = 0.1        # 10%
 
 
@@ -122,9 +123,108 @@ def extracao_deputados():
 
         return total_despesas
 
+    @task
+    def carregar_deputados(caminho_deputados):
+        with open(caminho_deputados, encoding="utf-8") as f:
+            deputados = json.load(f)
+
+        # T: traduz cada deputado para uma tupla, na ordem das colunas da tabela
+        linhas = [
+            (
+                d["id"],
+                d["nome"],
+                d["siglaPartido"],
+                d["siglaUf"],
+                d["idLegislatura"],
+                d["email"],
+                d["urlFoto"],
+            )
+            for d in deputados
+        ]
+
+        # L: grava no banco com upsert (insere ou atualiza)
+        sql = """
+            INSERT INTO deputados
+                (id, nome, sigla_partido, sigla_uf, id_legislatura, email, url_foto)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (id) DO UPDATE SET
+                nome           = EXCLUDED.nome,
+                sigla_partido  = EXCLUDED.sigla_partido,
+                sigla_uf       = EXCLUDED.sigla_uf,
+                id_legislatura = EXCLUDED.id_legislatura,
+                email          = EXCLUDED.email,
+                url_foto       = EXCLUDED.url_foto,
+                carregado_em   = NOW()
+        """
+
+        hook = PostgresHook(postgres_conn_id="camara_dw")
+        conexao = hook.get_conn()
+        with conexao.cursor() as cursor:
+            cursor.executemany(sql, linhas)
+        conexao.commit()
+        conexao.close()
+
+        print(f"{len(linhas)} deputados carregados no banco")
+        return len(linhas)
+
+    @task
+    def carregar_despesas(total_extraido, deputados_carregados, ds=None):
+        ano = int(ds[:4])
+        mes = int(ds[5:7])
+        pasta = PASTA_RAW / "despesas" / f"ano={ano}" / f"mes={mes:02d}"
+
+        # T: lê os arquivos de todos os deputados e traduz cada despesa
+        linhas = []
+        for arquivo in pasta.glob("deputado_id=*.json"):
+            deputado_id = int(arquivo.stem.split("=")[1])
+
+            with open(arquivo, encoding="utf-8") as f:
+                despesas = json.load(f)
+
+            for d in despesas:
+                data = d["dataDocumento"]
+                linhas.append((
+                    deputado_id,
+                    d["ano"],
+                    d["mes"],
+                    d["tipoDespesa"],
+                    d["tipoDocumento"],
+                    data[:10] if data else None,
+                    d["numDocumento"],
+                    d["valorDocumento"],
+                    d["valorGlosa"],
+                    d["valorLiquido"],
+                    d["nomeFornecedor"],
+                    d["cnpjCpfFornecedor"],
+                    d["urlDocumento"],
+                ))
+
+        # L: apaga o mês e regrava, na mesma transação
+        sql_apagar = "DELETE FROM despesas WHERE ano = %s AND mes = %s"
+        sql_inserir = """
+            INSERT INTO despesas
+                (deputado_id, ano, mes, tipo_despesa, tipo_documento, data_documento,
+                 num_documento, valor_documento, valor_glosa, valor_liquido,
+                 nome_fornecedor, cnpj_cpf_fornecedor, url_documento)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """
+
+        hook = PostgresHook(postgres_conn_id="camara_dw")
+        conexao = hook.get_conn()
+        with conexao.cursor() as cursor:
+            cursor.execute(sql_apagar, (ano, mes))
+            cursor.executemany(sql_inserir, linhas)
+        conexao.commit()
+        conexao.close()
+
+        print(f"{len(linhas)} despesas de {mes:02d}/{ano} carregadas no banco")
+        return len(linhas)
+
     caminho = extrair_deputados()
     caminho_validado = validar(caminho)
-    extrair_despesas(caminho_validado)
+    total_extraido = extrair_despesas(caminho_validado)
+    deputados_carregados = carregar_deputados(caminho_validado)
+    carregar_despesas(total_extraido, deputados_carregados)
 
 
 extracao_deputados()
